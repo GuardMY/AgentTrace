@@ -1,0 +1,34 @@
+[agenttrace]
+project = "default"
+storage = "sqlite"
+capture_input = true
+capture_output = true
+strict_mode = false
+
+[instrumentation]
+enabled = []
+
+[logging]
+stdlib = true
+structlog = false
+loguru = false
+minimum_level = "INFO"
+
+[redaction]
+enabled = true
+field_paths = []
+patterns = []
+
+[retention]
+max_age_days = 30
+max_storage = "2GB"
+keep_pinned = true
+cleanup_target_ratio = 0.8
+
+[ui]
+host = "127.0.0.1"
+port = 4319
+open_browser = true
+language = "zh-CN"
+theme = "light"
+
