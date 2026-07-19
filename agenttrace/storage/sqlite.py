@@ -10,7 +10,7 @@ from typing import Any, Iterable
 from uuid import uuid4
 
 from agenttrace.models import LogRecordData, SCHEMA_VERSION, SerializedValue, SpanEnd, SpanStart
-from agenttrace.runtime.graph_builder import build_aggregated, build_expanded, merge_history
+from agenttrace.runtime.graph_builder import build_aggregated, build_expanded, build_session_aggregated, merge_history
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_info (version TEXT NOT NULL, migrated_at TEXT NOT NULL);
@@ -452,13 +452,24 @@ class SQLiteStorage:
                 return json.loads(cached[0])
             turn, spans, predecessors = self._graph_source(turn_id)
             graph = build_expanded(turn, spans, predecessors) if projection == "expanded" else build_aggregated(turn, spans, predecessors)
-            self._conn.execute(
-                "INSERT OR REPLACE INTO graph_projection_cache(turn_id,projection_type,source_revision,node_count,edge_count,projection_json,generated_at) "
-                "VALUES (?,?,?,?,?,?,?)",
-                (turn_id, projection, len(spans), len(graph["nodes"]), len(graph["edges"]), _json(graph), _iso(datetime.now(timezone.utc))),
-            )
-            self._conn.commit()
+            try:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO graph_projection_cache(turn_id,projection_type,source_revision,node_count,edge_count,projection_json,generated_at) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (turn_id, projection, len(spans), len(graph["nodes"]), len(graph["edges"]), _json(graph), _iso(datetime.now(timezone.utc))),
+                )
+                self._conn.commit()
+            except sqlite3.Error:
+                self._conn.rollback()
             return graph
+
+    def get_session_aggregated_graph(self, session_id: str) -> dict[str, Any]:
+        with self._lock:
+            session = self.get_session(session_id)
+            if not session:
+                raise KeyError(session_id)
+            sources = [self._graph_source(turn["id"]) for turn in session["turns"]]
+            return build_session_aggregated(session, sources)
 
     def history_comparison(self, turn_id: str, session_ids: Iterable[str]) -> dict[str, Any]:
         with self._lock:

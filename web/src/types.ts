@@ -84,6 +84,8 @@ export interface GraphEdge {
 
 export interface ExpandedGraph { projection: string; turn: Turn; nodes: ExpandedNode[]; edges: GraphEdge[]; timeline: { duration_ns: number } }
 export interface AggregatedGraph { projection: string; turn: Turn; nodes: GraphNode[]; edges: GraphEdge[]; history_comparison?: boolean }
+export interface SessionAggregatedGraph { projection: 'session_aggregated'; session: Session; nodes: GraphNode[]; edges: GraphEdge[] }
+export type AggregatedProjection = AggregatedGraph | SessionAggregatedGraph
 
 export interface Payload { content: string; media_type: string; redaction_count: number; original_size: number; truncated: number; serialization_error: number }
 export interface SpanDetail extends ExpandedNode {
@@ -110,4 +112,3 @@ export interface LogEntry {
   exception: string | null
   source: string
 }
-

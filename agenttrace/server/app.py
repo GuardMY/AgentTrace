@@ -100,6 +100,13 @@ def create_app(*, storage: SQLiteStorage | None = None, config: Config | None = 
             raise HTTPException(404, "会话不存在")
         return {"items": backend.list_turns(session_id)}
 
+    @app.get("/api/sessions/{session_id}/aggregated")
+    def session_aggregated(session_id: str):
+        try:
+            return backend.get_session_aggregated_graph(session_id)
+        except KeyError:
+            raise HTTPException(404, "会话不存在") from None
+
     @app.get("/api/turns/{turn_id}/expanded")
     def expanded(turn_id: str):
         try:

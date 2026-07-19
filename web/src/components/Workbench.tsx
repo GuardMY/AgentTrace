@@ -4,7 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import { ArrowLeft, Bot, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Filter, Focus, GitCompareArrows, MessageSquare, Pin, Search, ShieldCheck, Sparkles, Wrench } from 'lucide-react'
 import { api } from '../api'
-import type { AggregatedGraph, ExpandedGraph, ExpandedNode, GraphNode, Session, SpanDetail } from '../types'
+import type { AggregatedGraph, ExpandedGraph, ExpandedNode, GraphNode, Session, SessionAggregatedGraph, SpanDetail } from '../types'
 import { dateTime, duration, shortId, StatusBadge } from '../utils'
 import { GraphView } from './GraphView'
 import { SpanDetails } from './SpanDetails'
@@ -48,6 +48,7 @@ export function Workbench({ projectId, sessionId, turnParam, selectedSpanParam, 
 }) {
   const [selectedSpan, setSelectedSpan] = useState<string | null>(selectedSpanParam)
   const [selectedGraphNode, setSelectedGraphNode] = useState<string | null>(null)
+  const [aggregationMode, setAggregationMode] = useState<'turn' | 'session'>('turn')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historySessions, setHistorySessions] = useState<string[]>([])
   const session = useQuery({ queryKey: ['session', sessionId], queryFn: () => api<Session>(`/api/sessions/${sessionId}`) })
@@ -62,6 +63,10 @@ export function Workbench({ projectId, sessionId, turnParam, selectedSpanParam, 
       return { expanded, aggregated }
     })),
   })
+  const sessionAggregated = useQuery({
+    queryKey: ['session-aggregated', sessionId], enabled: all && !!session.data,
+    queryFn: () => api<SessionAggregatedGraph>(`/api/sessions/${sessionId}/aggregated`),
+  })
   const comparison = useQuery({
     queryKey: ['history', turnParam, historySessions], enabled: !all && historySessions.length > 0,
     queryFn: () => api<AggregatedGraph>(`/api/turns/${turnParam}/history-comparison`, { method: 'POST', body: JSON.stringify({ session_ids: historySessions }) }),
@@ -71,12 +76,15 @@ export function Workbench({ projectId, sessionId, turnParam, selectedSpanParam, 
     queryFn: () => api<{ items: Session[] }>(`/api/projects/${projectId}/sessions?limit=30`),
   })
   const expanded = useMemo(() => combineExpanded(graphs.data?.map(item => item.expanded) || [], all), [graphs.data, all])
-  const aggregated = useMemo(() => comparison.data || combineAggregated(graphs.data?.map(item => item.aggregated) || [], all), [graphs.data, comparison.data, all])
+  const turnAggregated = useMemo(() => comparison.data || combineAggregated(graphs.data?.map(item => item.aggregated) || [], all), [graphs.data, comparison.data, all])
+  const aggregated = all && aggregationMode === 'session' ? sessionAggregated.data : turnAggregated
 
   const selectSpan = (spanId: string, replace = true) => {
     const node = expanded?.nodes.find(item => item.span_id === spanId)
     setSelectedSpan(spanId)
-    if (node) setSelectedGraphNode(node.graph_node_id || scopedNodeId(node.turn_id || turnParam, node.logical_node_key, all))
+    if (node) setSelectedGraphNode(all && aggregationMode === 'session'
+      ? node.logical_node_key
+      : node.graph_node_id || scopedNodeId(node.turn_id || turnParam, node.logical_node_key, all))
     navigate({ selected_span: spanId }, replace)
   }
   const selectGraphNode = (nodeId: string) => {
@@ -93,15 +101,16 @@ export function Workbench({ projectId, sessionId, turnParam, selectedSpanParam, 
       ? selectedSpanParam
       : selectedSpan && expanded.nodes.some(node => node.span_id === selectedSpan)
         ? selectedSpan : expanded.nodes[0].span_id
-    if (requested !== selectedSpan || !selectedGraphNode) selectSpan(requested)
-  }, [expanded, selectedSpanParam, sessionId, turnParam])
+    const selectedExists = !!selectedGraphNode && aggregated?.nodes.some(node => node.id === selectedGraphNode)
+    if (requested !== selectedSpan || !selectedExists) selectSpan(requested)
+  }, [aggregationMode, aggregated, expanded, selectedSpanParam, sessionId, turnParam])
 
   const selectedLogical = aggregated?.nodes.find(node => node.id === selectedGraphNode)
   const navigatorNodes = selectedLogical ? selectedLogical.span_ids.map(id => expanded?.nodes.find(node => node.span_id === id)).filter(Boolean) as ExpandedNode[] : (expanded?.nodes || [])
   const panelSizes = (() => { try { return JSON.parse(localStorage.getItem('agenttrace.panelSizes') || '[36,38,26]') } catch { return [36, 38, 26] } })()
 
-  if (session.isLoading || graphs.isLoading) return <div className="workspace-loading">正在构建调用链投影...</div>
-  if (session.isError || graphs.isError) return <div className="workspace-loading error-text">{((session.error || graphs.error) as Error).message}</div>
+  if (session.isLoading || graphs.isLoading || (all && aggregationMode === 'session' && sessionAggregated.isLoading)) return <div className="workspace-loading">正在构建调用链投影...</div>
+  if (session.isError || graphs.isError || (all && aggregationMode === 'session' && sessionAggregated.isError)) return <div className="workspace-loading error-text">{((session.error || graphs.error || sessionAggregated.error) as Error).message}</div>
 
   return <section className="workbench">
     <div className="session-toolbar">
@@ -126,7 +135,7 @@ export function Workbench({ projectId, sessionId, turnParam, selectedSpanParam, 
     <PanelGroup direction="horizontal" className="panels" onLayout={sizes => localStorage.setItem('agenttrace.panelSizes', JSON.stringify(sizes))}>
       <Panel defaultSize={panelSizes[0]} minSize={25}><ExpandedPanel graph={expanded} selectedSpan={selectedSpan} onSelect={selectSpan}/></Panel>
       <PanelResizeHandle className="resize-handle"/>
-      <Panel defaultSize={panelSizes[1]} minSize={28}><section className="tool-panel aggregated-panel"><div className="panel-heading"><div><strong>Aggregated</strong><span>已观测流程图</span></div><span className="panel-count">{aggregated?.nodes.length || 0} 节点</span></div><GraphView graph={aggregated} selectedNodeId={selectedGraphNode} onSelect={selectGraphNode}/><div className="graph-legend"><span><i className="legend-current"/>当前路径</span><span><i className="legend-history"/>历史路径</span><span>滚轮缩放 · 拖动画布</span></div></section></Panel>
+      <Panel defaultSize={panelSizes[1]} minSize={28}><section className="tool-panel aggregated-panel"><div className="panel-heading"><div><strong>{all && aggregationMode === 'session' ? 'Session Aggregated' : 'Aggregated'}</strong><span>已观测流程图</span></div>{all && <div className="aggregation-switch" role="group" aria-label="Aggregation scope"><button className={aggregationMode === 'turn' ? 'active' : ''} onClick={() => setAggregationMode('turn')}>Turn Aggregated</button><button className={aggregationMode === 'session' ? 'active' : ''} onClick={() => setAggregationMode('session')}>Session Aggregated</button></div>}<span className="panel-count">{aggregated?.nodes.length || 0} 节点</span></div><GraphView graph={aggregated} selectedNodeId={selectedGraphNode} onSelect={selectGraphNode}/><div className="graph-legend"><span><i className="legend-current"/>当前路径</span><span><i className="legend-history"/>历史路径</span>{all && aggregationMode === 'session' && <span><i className="legend-session"/>跨 Turn</span>}<span>滚轮缩放 · 拖动画布</span></div></section></Panel>
       <PanelResizeHandle className="resize-handle"/>
       <Panel defaultSize={panelSizes[2]} minSize={21}><SpanDetails spanId={selectedSpan} activeTab={detailTabParam} onTab={tab => navigate({ detail_tab: tab }, true)} onSelectSpan={selectSpan}/></Panel>
     </PanelGroup>

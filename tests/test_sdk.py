@@ -68,6 +68,52 @@ def test_multiturn_graph_logs_search_and_redaction(configured_trace):
     assert any(item["hit_type"] == "日志" for item in results["items"])
 
 
+def test_session_aggregated_graph_connects_turn_boundaries(configured_trace):
+    trace = configured_trace
+
+    @trace.task(name="Await input", node_key="langgraph.await_input")
+    def await_input():
+        return None
+
+    @trace.turn(name="User conversation turn", node_key="conversation.user_turn", session_id="session-aggregated")
+    def chat(message: str):
+        await_input()
+        return message
+
+    chat("first message")
+    chat("second message")
+
+    graph = trace.storage.get_session_aggregated_graph("session-aggregated")
+    nodes = {node["logical_node_key"]: node for node in graph["nodes"]}
+    edges = {(edge["source"], edge["target"], edge["relation"]): edge for edge in graph["edges"]}
+
+    assert graph["projection"] == "session_aggregated"
+    assert nodes["conversation.user_turn"]["call_count"] == 2
+    assert nodes["langgraph.await_input"]["call_count"] == 2
+    assert edges[("langgraph.await_input", "conversation.user_turn", "session")]["count"] == 1
+
+
+def test_graph_cache_write_failure_rolls_back_and_returns_graph(configured_trace):
+    trace = configured_trace
+
+    @trace.turn(session_id="cache-failure")
+    def chat():
+        return "ok"
+
+    chat()
+    turn_id = trace.storage.get_session("cache-failure")["turns"][0]["id"]
+    trace.storage._conn.execute(
+        "CREATE TRIGGER fail_graph_cache_insert BEFORE INSERT ON graph_projection_cache "
+        "BEGIN SELECT RAISE(ABORT, 'cache unavailable'); END"
+    )
+    trace.storage._conn.commit()
+
+    graph = trace.storage.get_turn_graph(turn_id, "aggregated")
+
+    assert graph["projection"] == "aggregated"
+    assert trace.storage._conn.in_transaction is False
+
+
 def test_exception_is_recorded_without_affecting_exception_semantics(configured_trace):
     trace = configured_trace
 

@@ -26,6 +26,9 @@ def test_api_contract_and_spa(configured_trace):
         assert sessions["items"][0]["id"] == "api-session"
         session = client.get("/api/sessions/api-session").json()
         turn_id = session["turns"][0]["id"]
+        session_aggregated = client.get("/api/sessions/api-session/aggregated")
+        assert session_aggregated.status_code == 200
+        assert session_aggregated.json()["projection"] == "session_aggregated"
         expanded = client.get(f"/api/turns/{turn_id}/expanded").json()
         assert len(expanded["nodes"]) == 2
         span_id = expanded["nodes"][1]["span_id"]
